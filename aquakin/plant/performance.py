@@ -42,6 +42,7 @@ from aquakin.plant.biogas import (
     digester_feed_temperature,
     digester_gas,
     digester_unit_name,
+    per_day_factor,
 )
 from aquakin.plant.calibrate import PlantObservable
 from aquakin.plant.cost import CostFactors, OperatingCost, operating_cost
@@ -962,16 +963,22 @@ def _influent_flow(run: _SolvedRun) -> float:
 
 
 def _sludge(run: _SolvedRun) -> dict:
-    """Sludge production, and the sludge age, hydraulic retention and F:M."""
+    """Sludge production, and the sludge age, hydraulic retention and F:M.
+
+    The figures are labelled per day (``FIGURE_UNITS``), so a plant whose clock
+    is not the day is converted here: a stream's mass flow comes out per the
+    plant's clock, and the ages per the clock too.
+    """
     roles = run.ev.roles
     source = next((r for r in ("disposal_sludge", "wastage") if r in roles), None)
     if source is None:
         run.ev.notes.append("sludge: name the streams 'wastage' and 'effluent' to report it")
         return {}
-    return {"production": _solids_flow(run, source), **_sludge_age(run)}
+    per_day = per_day_factor(run.plant)
+    return {"production": _solids_flow(run, source) * per_day, **_sludge_age(run, per_day)}
 
 
-def _sludge_age(run: _SolvedRun) -> dict:
+def _sludge_age(run: _SolvedRun, per_day: float) -> dict:
     """The sludge age, hydraulic retention, F:M and MLSS, where the plant
     declares what they need."""
     plant, roles, notes = run.plant, run.ev.roles, run.ev.notes
@@ -997,7 +1004,14 @@ def _sludge_age(run: _SolvedRun) -> dict:
         waste_port=roles["wastage"],
         substrate="COD",
     )
-    return {"SRT": m.SRT, "HRT": m.HRT, "FM_COD": m.FM, "MLSS": m.mlss}
+    # Ages come out in the plant's clock, the substrate load per clock unit too;
+    # MLSS is a concentration and needs neither.
+    return {
+        "SRT": m.SRT / per_day,
+        "HRT": m.HRT / per_day,
+        "FM_COD": m.FM * per_day,
+        "MLSS": m.mlss,
+    }
 
 
 def _solids_flow(run: _Run, role: str) -> float:
@@ -1016,7 +1030,10 @@ def _indices(run: _Run) -> dict:
         if {"SNH", "SNO"} <= set(stream.model.species_index):
             unit = source_unit(run.plant, run.ev.roles["effluent"])
             unit_params = run.plant._params_for_unit(unit, run.params)
-            out["EQI"] = effluent_quality_index(stream, params=unit_params)
+            # The index is a mass per the plant's clock; it is labelled kg/d.
+            out["EQI"] = effluent_quality_index(stream, params=unit_params) * per_day_factor(
+                run.plant
+            )
         else:
             notes.append(f"EQI: it is defined on ASM1's states, which {stream.model.name!r} lacks")
     energy, sludge = run.ev.energy, run.ev.sludge

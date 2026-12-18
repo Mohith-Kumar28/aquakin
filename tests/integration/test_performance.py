@@ -295,10 +295,10 @@ def test_a_plant_without_a_reactor_has_no_energy_or_sludge_age(asm1):
     ]
 
 
-def _wasting_tank(asm1, main):
+def _wasting_tank(asm1, main, clock="d"):
     """A 1000 m³ tank fed 2000 m³/d by ``main`` and 1 m³/d of carbon, split
     90 / 10 into the effluent and the wastage."""
-    plant = Plant("wasting", time_unit="d")
+    plant = Plant("wasting", time_unit=clock)
     plant.add_unit(CSTRUnit("tank", asm1, 1000.0, ["main", "carbon"], conditions={"T": 293.15}))
     plant.add_unit(RatioSplitter("split", asm1, {"eff": 0.9, "waste": 0.1}))
     plant.add_influent(main, InfluentSeries.constant(asm1, Q=2000.0, SS=50.0), to="tank.main")
@@ -328,6 +328,28 @@ def test_the_sludge_figures_need_the_main_influent_named_feed(asm1):
     assert sludge["HRT"] == pytest.approx(0.5, rel=1e-12)
     assert sludge["production"] == pytest.approx(0.1 * 2001.0 * sludge["MLSS"] * 1e-3, rel=1e-12)
     assert unnamed == {"production": pytest.approx(sludge["production"], rel=1e-12)}
+
+
+def test_the_sludge_figures_are_the_same_on_an_hourly_plant(asm1):
+    """The sludge figures are labelled per day, so a plant on an hour clock
+    reports the day's values too.
+
+    The same physical plant on both clocks (the same volumes and the same
+    2000 m³/d of feed) gives the same SRT, HRT, F:M, wasted mass and EQI. Before
+    this, the hour clock reported its own clock's values under a per-day label:
+    SRT and HRT 24 times too large, the mass flow and F:M 24 times too small.
+    """
+    day = _wasting_tank(asm1, "feed")
+    hour = _wasting_tank(asm1, "feed", clock="h")
+    daily = evaluate_plant(day, _held(day), settings=EvaluationSettings(indices=True))
+    hourly = evaluate_plant(hour, _held(hour), settings=EvaluationSettings(indices=True))
+
+    assert hourly.sludge["SRT"] == pytest.approx(daily.sludge["SRT"], rel=1e-9)
+    assert hourly.sludge["HRT"] == pytest.approx(daily.sludge["HRT"], rel=1e-9)
+    assert hourly.sludge["FM_COD"] == pytest.approx(daily.sludge["FM_COD"], rel=1e-9)
+    assert hourly.sludge["production"] == pytest.approx(daily.sludge["production"], rel=1e-9)
+    assert hourly.sludge["MLSS"] == pytest.approx(daily.sludge["MLSS"], rel=1e-9)
+    assert hourly.indices["EQI"] == pytest.approx(daily.indices["EQI"], rel=1e-9)
 
 
 def test_bod_alone_is_measured_without_the_other_channels(held_evaluation):
